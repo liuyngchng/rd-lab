@@ -343,14 +343,13 @@ qdrant:
   port: 6334             # gRPC，走 TLS
   api_key: "<admin key>"
   use_tls: true
+  insecure_skip_verify: true   # 自签证书环境设为 true（等价 curl -k）
 ```
 
 注意事项：
 
-- rd-kb 用 `credentials.NewClientTLSFromCert(nil, "")`，即**用系统 CA 校验证书**。
-  - `mkcert` 生成的证书：把 `mkcert` 的根 CA（`mkcert -CAROOT`/rootCA.pem）装进 rd-kb 容器并写入信任链，才能被校验通过。
-  - 纯 `openssl` 自签证书：rd-kb 会校验失败。要么换成受信任 CA 签的证书，要么把自签 CA 加入 rd-kb 容器的信任链。
-  - rd-kb 的 Dockerfile 已装 `ca-certificates`，把 CA 证书放到容器内 `/usr/local/share/ca-certificates/` 并执行 `update-ca-certificates` 即可。
+- `insecure_skip_verify: true` 等价于 `curl -k`：仍然 TLS 加密传输，但不校验服务端证书。**自签证书环境用这个即可**，无需把 CA 装进 rd-kb 容器；公网请保持 `false`，否则有中间人风险。
+- `api_key` 必须填 Qdrant 的 **admin key**（rd-kb 需要建集合、读写点，只读 key 会被拒）。
 - 若 rd-kb 与 Qdrant 同机且走 `--network host`，`host` 保持 `localhost` 即可；若 rd-kb 用 bridge 网络，`host` 需改成宿主机内网 IP 或 docker 网络别名。
 
 ### 8.9 用 config.yaml 统一管理（可选）
