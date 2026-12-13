@@ -154,7 +154,9 @@ curl -H 'api-key: <KEY>' http://localhost:6333/collections
 | `service.enable_tls` | `QDRANT__SERVICE__ENABLE_TLS` | HTTPS |
 | `tls.cert` / `tls.key` | `QDRANT__TLS__CERT` / `QDRANT__TLS__KEY` | 证书 / 私钥路径 |
 
-### 8.3 推荐部署：compose 开启认证
+### 8.3 推荐部署：compose 开启认证 + 内置 TLS
+
+> 认证 + HTTPS 一起开，API key 才不会被明文窃取。证书准备见 8.8。
 
 ```yaml
 services:
@@ -175,8 +177,13 @@ services:
       QDRANT__AUDIT__DIR: "/qdrant/storage/audit"
       QDRANT__AUDIT__ROTATION: "daily"
       QDRANT__AUDIT__MAX_LOG_FILES: "7"
+      # 开启内置 TLS（REST 6333 与 gRPC 6334 都会走 HTTPS/TLS）
+      QDRANT__SERVICE__ENABLE_TLS: "true"
+      QDRANT__TLS__CERT: "/qdrant/tls/cert.pem"
+      QDRANT__TLS__KEY: "/qdrant/tls/key.pem"
     volumes:
       - /opt/qdrant/storage:/qdrant/storage
+      - /opt/qdrant/tls:/qdrant/tls:ro
 ```
 
 等价的 `docker run`：
@@ -193,7 +200,11 @@ docker run -d \
   -e QDRANT__AUDIT__DIR=/qdrant/storage/audit \
   -e QDRANT__AUDIT__ROTATION=daily \
   -e QDRANT__AUDIT__MAX_LOG_FILES=7 \
+  -e QDRANT__SERVICE__ENABLE_TLS=true \
+  -e QDRANT__TLS__CERT=/qdrant/tls/cert.pem \
+  -e QDRANT__TLS__KEY=/qdrant/tls/key.pem \
   -v /opt/qdrant/storage:/qdrant/storage \
+  -v /opt/qdrant/tls:/qdrant/tls:ro \
   qdrant/qdrant:latest
 ```
 
@@ -208,23 +219,25 @@ openssl rand -hex 32
 
 ```bash
 # 不带 key —— 应返回 403 Forbidden
-curl -i http://localhost:6333/collections
+curl -k -i https://localhost:6333/collections
 
 # 带管理员 key —— 正常返回
-curl -H 'api-key: change-me-admin-key' http://localhost:6333/collections
+curl -k -H 'api-key: change-me-admin-key' https://localhost:6333/collections
 
 # 只读 key —— 可以读集合列表
-curl -H 'api-key: change-me-read-only-key' http://localhost:6333/collections
+curl -k -H 'api-key: change-me-read-only-key' https://localhost:6333/collections
 
 # 只读 key 创建集合 —— 应被拒绝（403）
-curl -X PUT \
+curl -k -X PUT \
   -H 'api-key: change-me-read-only-key' \
   -H 'content-type: application/json' \
-  http://localhost:6333/collections/test \
+  https://localhost:6333/collections/test \
   -d '{"vectors":{"size":4,"distance":"Cosine"}}'
 ```
 
-Web UI 打开 `http://localhost:6333/dashboard` 后，在界面里填 `api-key` 即可登录。
+Web UI 打开 `https://localhost:6333/dashboard` 后，在界面里填 `api-key` 即可登录。
+
+> 若证书受信任，可去掉 `-k`；`-k` 只是跳过证书校验，认证本身仍然生效。
 
 ### 8.6 细粒度授权（JWT / RBAC）
 
@@ -260,9 +273,44 @@ docker run -p 127.0.0.1:6333:6333 qdrant/qdrant
 
 生产环境绑到内网 IP / 私有网卡，外网一律走反向代理。
 
-### 8.8 TLS（重要提醒）
+### 8.8 内置 TLS：生成证书并启用 HTTPS
 
-API key 通过 HTTP 明文传输会被窃取，**生产环境必须启用 HTTPS**。推荐在 Qdrant 前面放 Nginx/Caddy 等反向代理终结 TLS；也可用 Qdrant 自带 TLS：
+API key 通过 HTTP 明文传输会被窃取，**生产环境必须启用 HTTPS**。Qdrant 内置支持 TLS（v1.2 起），开启后 REST（6333）与 gRPC（6334）都会走 TLS。
+
+#### 8.8.1 准备证书目录
+
+```bash
+mkdir -p /opt/qdrant/tls
+```
+
+#### 8.8.2 生成证书
+
+**生产环境**：用受信任的 CA（或内部 PKI / Let's Encrypt）签发证书，`cert.pem` 为证书链，`key.pem` 为私钥。
+
+**本地 / 内网测试**：用 `mkcert` 生成受信任的自签证书（推荐，客户端无需手动信任）：
+
+```bash
+mkcert -key-file /opt/qdrant/tls/key.pem -cert-file /opt/qdrant/tls/cert.pem \
+  qdrant.local localhost 127.0.0.1 192.168.x.x
+```
+
+没有 `mkcert` 时，用 `openssl` 生成自签证书（客户端需信任该 CA）：
+
+```bash
+cd /opt/qdrant/tls
+
+# 生成自签证书（CN/SAN 按实际访问地址填写）
+openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
+  -keyout key.pem \
+  -out cert.pem \
+  -subj "/CN=qdrant.local" \
+  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+
+# 私钥权限收紧（容器内以非 root 运行也能读，但避免泄露）
+chmod 600 key.pem
+```
+
+#### 8.8.3 启用
 
 ```yaml
     environment:
@@ -271,7 +319,39 @@ API key 通过 HTTP 明文传输会被窃取，**生产环境必须启用 HTTPS*
       QDRANT__TLS__KEY: "/qdrant/tls/key.pem"
 ```
 
-并把证书目录挂载进容器。启用后走 `https://`。
+把 `/opt/qdrant/tls` 挂载到 `/qdrant/tls:ro`（见 8.3 完整示例）。证书轮换默认每小时自动重载（`tls.cert_ttl` 可调，当前仅 REST 支持热重载）。
+
+#### 8.8.4 验证
+
+```bash
+# REST 走 https
+curl -k -H 'api-key: change-me-admin-key' https://localhost:6333/collections
+
+# 若证书受信任，去掉 -k
+curl -H 'api-key: change-me-admin-key' https://localhost:6333/collections
+```
+
+Web UI 改为 `https://localhost:6333/dashboard`。
+
+#### 8.8.5 客户端（rd-kb）怎么连
+
+启用 TLS 后，rd-kb 的 `cfg.yml` 需同步修改：
+
+```yaml
+qdrant:
+  host: "localhost"      # 部署拓扑见下
+  port: 6334             # gRPC，走 TLS
+  api_key: "<admin key>"
+  use_tls: true
+```
+
+注意事项：
+
+- rd-kb 用 `credentials.NewClientTLSFromCert(nil, "")`，即**用系统 CA 校验证书**。
+  - `mkcert` 生成的证书：把 `mkcert` 的根 CA（`mkcert -CAROOT`/rootCA.pem）装进 rd-kb 容器并写入信任链，才能被校验通过。
+  - 纯 `openssl` 自签证书：rd-kb 会校验失败。要么换成受信任 CA 签的证书，要么把自签 CA 加入 rd-kb 容器的信任链。
+  - rd-kb 的 Dockerfile 已装 `ca-certificates`，把 CA 证书放到容器内 `/usr/local/share/ca-certificates/` 并执行 `update-ca-certificates` 即可。
+- 若 rd-kb 与 Qdrant 同机且走 `--network host`，`host` 保持 `localhost` 即可；若 rd-kb 用 bridge 网络，`host` 需改成宿主机内网 IP 或 docker 网络别名。
 
 ### 8.9 用 config.yaml 统一管理（可选）
 
@@ -284,6 +364,10 @@ service:
   read_only_api_key: "change-me-read-only-key"
   jwt_rbac: true
   host: 0.0.0.0
+  enable_tls: true
+tls:
+  cert: /qdrant/tls/cert.pem
+  key: /qdrant/tls/key.pem
 audit:
   enabled: true
   dir: /qdrant/storage/audit
@@ -298,6 +382,7 @@ docker run -d \
   --name qdrant \
   -p 6333:6333 -p 6334:6334 \
   -v /opt/qdrant/config.yaml:/qdrant/config/config.yaml \
+  -v /opt/qdrant/tls:/qdrant/tls:ro \
   -v /opt/qdrant/storage:/qdrant/storage \
   qdrant/qdrant:latest
 ```
