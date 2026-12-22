@@ -298,11 +298,11 @@ docker 默认的官方镜像从仓库为   https://registry-1.docker.io/v2， �
 
 ## 5.1 国内亲测可用的几个镜像源  
 ```sh
+docker.m.daocloud.io
 https://docker.1ms.run
-Docker 官方中国区：https://registry.docker-cn.com
-网易：http://hub-mirror.c.163.com
-中国科技大学：https://docker.mirrors.ustc.edu.cn
-阿里云：https://y0qd3iq.mirror.aliyuncs.com
+
+# 其他可以看这个地址
+https://github.com/DaoCloud/public-image-mirror
 ```
 ## 5.2 修改配置文件  
 
