@@ -1,5 +1,7 @@
 ## 1. docker image
 
+当前版本为 9.2.1
+
 
 ```sh
 # 拉取镜像
@@ -31,6 +33,10 @@ docker run -i -t -d -p 8080:80 \
 
 # 验证访问
 curl http://localhost:8080/welcome
+
+# 查看版本
+docker logs onlyoffice-document-server | grep -i version
+[2026-12-25T04:09:20.273] [WARN] [localhost] [docId] [userId] nodeJS - Express server listening on port 8000 in production-linux mode. Version: 9.2.1. Build: 8
 ```
 
 ## 2. primitive
